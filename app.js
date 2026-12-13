@@ -50,8 +50,10 @@ const itToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome"
 const yen = n => "¥" + Math.round(n).toLocaleString("it-IT");
 const eur = n => "€" + (Math.round(n * 100) / 100).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const rate = () => (S.fx && S.fx.rate) || 177;
-const route = q => "https://www.google.com/maps/dir/?api=1&travelmode=transit&destination=" + encodeURIComponent(q);
-const routeLL = (lat, lon) => `https://www.google.com/maps/dir/?api=1&travelmode=transit&destination=${lat},${lon}`;
+// Indicazioni coi mezzi: su iPhone e iPad si apre Apple Mappe, altrove Google Maps.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const route = q => IOS ? "https://maps.apple.com/?dirflg=r&daddr=" + encodeURIComponent(q) : "https://www.google.com/maps/dir/?api=1&travelmode=transit&destination=" + encodeURIComponent(q);
+const routeLL = (lat, lon) => IOS ? `https://maps.apple.com/?dirflg=r&daddr=${lat},${lon}` : `https://www.google.com/maps/dir/?api=1&travelmode=transit&destination=${lat},${lon}`;
 const slug = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "x";
 const rid = (n = 20) => { const a = new Uint8Array(n); crypto.getRandomValues(a); return Array.from(a, b => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join(""); };
 const safeUrl = u => { u = String(u || "").trim(); if (!u) return ""; return /^https?:\/\//i.test(u) ? u : "https://" + u; };

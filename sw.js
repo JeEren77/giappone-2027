@@ -1,5 +1,5 @@
 // Service worker: l'app si apre anche senza rete.
-const VERSION = "giappone-v3";
+const VERSION = "giappone-v4";
 const SHELL = ["./", "index.html", "app.js", "plan.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
