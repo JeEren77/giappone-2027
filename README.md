@@ -7,7 +7,7 @@ Stile iOS, chiara o scura in base al telefono, si installa come un'app vera e fu
 
 ## Cosa fa
 
-- **Oggi** – conto alla rovescia (durante il viaggio diventa "giorno 3 di 14"), prossima attività con indicazioni, meteo e cambio in diretta, promemoria delle scadenze, le mie spese. Frasi, taxi, cambio e SOS a un tocco. Ognuno sceglie cosa vedere e in che ordine.
+- **Oggi** – conto alla rovescia (durante il viaggio diventa "giorno 3 di 14"), prossima attività con indicazioni (Apple Mappe su iPhone, Google Maps sugli altri telefoni), meteo e cambio in diretta, promemoria delle scadenze, le mie spese. Frasi, taxi, cambio e SOS a un tocco. Ognuno sceglie cosa vedere e in che ordine.
 - **Viaggio** – il piano del viaggio (Tokyo, Hakone, Kyoto, Hiroshima, Osaka, Okinawa) con alloggi e budget; i 14 giorni divisi per città, con un cartello di stazione per ogni giorno, meteo della tappa e "Cambia questo giorno con l'AI".
 - **Mappa** – tutte le attività sulla mappa, giorno per giorno, con il percorso.
 - **Chiedi** – assistente Gemini: traduce foto di menù e cartelli (tenendo conto di cosa non mangi), conosce l'itinerario, cerca sul web orari e aperture.
