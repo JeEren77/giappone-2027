@@ -1,4 +1,5 @@
-import { SEED_TRIP, SEED_DAYS, SEED_ITEMS, SEED_CHECK } from "./seed.js";
+import { PLAN } from "./plan.js";
+const SEED_TRIP = { ...PLAN.trip, model: "gemini-flash-latest" };
 
 /* ============================================================
    STATO
@@ -32,7 +33,7 @@ const CITY = {
   nagoya: { k: "名古屋", r: "Nagoya", c: "--osaka", code: "NG", lat: 35.1815, lon: 136.9066 },
   kobe: { k: "神戸", r: "Kōbe", c: "--osaka", code: "KB", lat: 34.6901, lon: 135.1955 },
   sapporo: { k: "札幌", r: "Sapporo", c: "--hakone", code: "SP", lat: 43.0618, lon: 141.3545 },
-  okinawa: { k: "沖縄", r: "Okinawa", c: "--hakone", code: "OK", lat: 26.2124, lon: 127.6809 }
+  okinawa: { k: "沖縄", r: "Okinawa", c: "--oki", code: "OK", lat: 26.2124, lon: 127.6809 }
 };
 function city(name) { const n = String(name || "").toLowerCase(); for (const key in CITY) if (n.includes(key)) return { key, ...CITY[key] }; return { key: null, k: "日本", r: name || "Da decidere", c: "--jp", code: "JP" }; }
 
@@ -93,11 +94,19 @@ const G_LOGO = '<svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC
    ============================================================ */
 const Store = { watchers: {}, api: null, emit(c, v) { (this.watchers[c] || []).forEach(f => f(v)); }, watch(c, f) { (this.watchers[c] = this.watchers[c] || []).push(f); } };
 
+/* ---------- il piano (plan.js) diventa dati del viaggio ---------- */
+const planDay = x => ({ city: x.city, title: x.title, sleep: x.sleep || "", move: x.move || "", note: x.note || "", plan: PLAN.version });
+const planItem = (x, i) => { const { id, ...r } = x; return { ...r, done: false, ts: i, plan: PLAN.version }; };
+const planCheck = (x, i) => { const { id, ...r } = x; return { ...r, done: false, order: i, plan: PLAN.version }; };
+const planPoll = x => ({ title: x.title, kind: "scelta", note: x.note || "", date: x.date || "", options: x.options, picks: {}, yes: [], by: "piano", ts: Date.now(), plan: PLAN.version });
+const isPlanId = id => String(id || "").startsWith("p-");
+const isOldSeed = (c, id) => (c === "itin" && /^s\d{3}$/.test(id)) || (c === "check" && /^c\d{3}$/.test(id));
 function seedData(meName) {
-  const d = { trip: { ...SEED_TRIP }, days: {}, itin: {}, book: {}, exp: {}, check: {}, votes: {}, people: {} };
-  SEED_DAYS.forEach(([date, c, title, sleep, move, note]) => d.days[date] = { city: c, title, sleep, move, note });
-  SEED_ITEMS.forEach(([date, time, title, place, note, lat, lon], i) => d.itin["s" + String(i).padStart(3, "0")] = { date, time, title, place, note, lat, lon, done: false, ts: i });
-  SEED_CHECK.forEach(([cat, text, when, due], i) => d.check["c" + String(i).padStart(3, "0")] = { cat, text, when, due, done: false, order: i });
+  const d = { trip: { ...SEED_TRIP, planVersion: PLAN.version }, days: {}, itin: {}, book: {}, exp: {}, check: {}, votes: {}, people: {} };
+  PLAN.days.forEach(x => d.days[x.date] = planDay(x));
+  PLAN.items.forEach((x, i) => d.itin[x.id] = planItem(x, i));
+  PLAN.check.forEach((x, i) => d.check[x.id] = planCheck(x, i));
+  PLAN.choices.forEach(x => d.votes[x.id] = planPoll(x));
   if (meName) d.people.me = { name: meName, emoji: "🙂", color: COLORS[0] };
   return d;
 }
@@ -113,13 +122,19 @@ function localBackend() {
     async setTrip(t) { data.trip = { ...data.trip, ...t }; fire("trip"); },
     async add(c, v) { (data[c] = data[c] || {})[rid(16)] = v; fire(c); },
     async set(c, id, v) { (data[c] = data[c] || {})[id] = v; fire(c); },
-    async update(c, id, v) { if (!data[c] || !data[c][id]) throw new Error("missing"); data[c][id] = { ...data[c][id], ...v }; fire(c); },
+    async update(c, id, v) {
+      if (!data[c] || !data[c][id]) throw new Error("missing");
+      const o = { ...data[c][id] };
+      Object.entries(v).forEach(([k, x]) => { if (!k.includes(".")) { if (x === DEL) delete o[k]; else o[k] = x; return; } const [a, b] = k.split("."); o[a] = { ...(o[a] || {}) }; if (x === DEL) delete o[a][b]; else o[a][b] = x; });
+      data[c][id] = o; fire(c);
+    },
     async del(c, id) { if (data[c]) delete data[c][id]; fire(c); },
     dump: () => data
   };
 }
 
 const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
+const DEL = { __del: 1 }; // "cancella questo campo" (in Firebase diventa deleteField)
 let F = null; // moduli Firebase
 async function loadFirebase(cfg) {
   const [appM, authM, fsM] = await Promise.all([import(FB + "firebase-app.js"), import(FB + "firebase-auth.js"), import(FB + "firebase-firestore.js")]);
@@ -141,7 +156,7 @@ function cloudBackend(tripId) {
     async setTrip(t) { await F.setDoc(tdoc, t, { merge: true }); },
     async add(c, v) { await F.addDoc(col(c), v); },
     async set(c, id, v) { await F.setDoc(dref(c, id), v); },
-    async update(c, id, v) { await F.updateDoc(dref(c, id), v); },
+    async update(c, id, v) { const o = {}; Object.entries(v).forEach(([k, x]) => o[k] = x === DEL ? F.deleteField() : x); await F.updateDoc(dref(c, id), o); },
     async del(c, id) { await F.deleteDoc(dref(c, id)); }
   };
 }
@@ -174,6 +189,137 @@ async function dbUpd(c, id, v) { try { await Store.api.update(c, id, v); } catch
 async function dbDel(c, id) { try { await Store.api.del(c, id); } catch (e) { toast(errMsg(e)); } }
 async function saveTrip(t) { try { await Store.api.setTrip(t); } catch (e) { toast(errMsg(e)); } }
 async function saveMe(patch) { const cur = me() || { name: "Io" }; const { id, ...rest } = cur; const out = { ...rest, ...patch }; Object.keys(out).forEach(k => out[k] === undefined && delete out[k]); await dbSet("people", S.meId, out); }
+
+/* ============================================================
+   PIANO: l'app segue plan.js senza cancellare i dati del gruppo
+   ============================================================ */
+const planVer = () => +S.trip.planVersion || 0;
+const planNew = () => S.phase === "ready" && PLAN.version > planVer();
+async function skipPlan(ids) {
+  ids = ids.filter(isPlanId); if (!ids.length) return;
+  const cur = Array.isArray(S.trip.planSkip) ? S.trip.planSkip : [];
+  await saveTrip({ planSkip: [...new Set([...cur, ...ids])] });
+}
+const sameItem = (a, b) => ["date", "time", "title", "place", "note"].every(k => String(a[k] ?? "") === String(b[k] ?? ""));
+function planDiff() {
+  const skip = new Set(S.trip.planSkip || []), map = c => Object.fromEntries(S[c].map(x => [x.id, x]));
+  const it = map("itin"), ck = map("check"), vt = map("votes"), dy = map("days");
+  const wantI = new Set(PLAN.items.map(x => x.id)), wantC = new Set(PLAN.check.map(x => x.id));
+  return {
+    it, ck, dy, skip,
+    days: PLAN.days.filter(x => !(dy[x.date] && dy[x.date].local)),
+    addItems: PLAN.items.filter(x => !skip.has(x.id) && !it[x.id]),
+    chgItems: PLAN.items.filter(x => it[x.id] && !it[x.id].local && !sameItem(it[x.id], x)),
+    delItems: S.itin.filter(x => isPlanId(x.id) && !wantI.has(x.id) && !x.local),
+    addCheck: PLAN.check.filter(x => !skip.has(x.id) && !ck[x.id]),
+    delCheck: S.check.filter(x => isPlanId(x.id) && !wantC.has(x.id) && !x.local && !x.done),
+    polls: PLAN.choices.filter(x => !skip.has(x.id) && !vt[x.id]),
+    oldItems: S.itin.filter(x => isOldSeed("itin", x.id)),
+    oldCheck: S.check.filter(x => isOldSeed("check", x.id) && !x.done),
+    mine: [...S.days.filter(x => x.local && PLAN.days.some(p => p.date === x.id)), ...S.itin.filter(x => x.local && wantI.has(x.id))]
+  };
+}
+function planSheet() {
+  const d = planDiff(), n = (x, a, b) => x + " " + (x === 1 ? a : b);
+  const rows = [
+    [d.days.length, "giorni prendono città, titolo e note dal piano"],
+    [d.addItems.length, "attività nuove"], [d.chgItems.length, "attività cambiate"], [d.delItems.length, "attività tolte dal piano"],
+    [d.addCheck.length, "cose da fare nuove, con le scadenze"], [d.delCheck.length, "cose da fare non più necessarie"],
+    [d.polls.length, "scelte da votare in Gruppo → Proposte"]
+  ].filter(r => r[0]);
+  const opts = [];
+  if (d.oldItems.length || d.oldCheck.length) opts.push(["old", `Togli l'itinerario iniziale di novembre (${n(d.oldItems.length, "attività", "attività")}, ${n(d.oldCheck.length, "cosa da fare", "cose da fare")} non fatte)`]);
+  if (d.mine.length) opts.push(["mine", `Sovrascrivi anche ${n(d.mine.length, "cosa che avete modificato", "cose che avete modificato")} a mano`]);
+  openSheet({
+    title: "Piano " + PLAN.version, save: "Aggiorna", values: { opts: opts.length && opts[0][0] === "old" ? ["old"] : [] },
+    sections: [
+      { header: "Cosa cambia", raw: `<div class="group">${PLAN.changes.map(c => `<div class="cell"><div class="body"><div class="t1">${h(c)}</div></div></div>`).join("")}</div>`, footer: `${h(PLAN.source)}. Piano del ${h(fmt(PLAN.updated, { day: "numeric", month: "long", year: "numeric" }))}.` },
+      { header: "Nel vostro viaggio", raw: `<div class="group">${(rows.length ? rows : [["", "Nessuna differenza: segno solo la nuova versione"]]).map(([x, l]) => `<div class="cell"><div class="body"><div class="t1">${h(l)}</div></div><span class="acc num">${x}</span></div>`).join("")}</div>` },
+      ...(opts.length ? [{ header: "Scegli tu", fields: [{ k: "opts", label: "", type: "checks", options: opts }] }] : []),
+      { raw: "", footer: "Restano come sono: prenotazioni, spese, proposte e voti, valigie, note, le cose già fatte e le attività che avete aggiunto voi. Vale per tutto il gruppo." }
+    ],
+    onSave: o => applyPlan({ old: (o.opts || []).includes("old"), mine: (o.opts || []).includes("mine") })
+  });
+}
+let planBusy = false;
+async function applyPlan(o) {
+  if (planBusy) return; planBusy = true; toast("Aggiorno il viaggio…");
+  try {
+    const d = planDiff(), t = PLAN.trip;
+    if (t.start !== S.trip.start || t.end !== S.trip.end) await saveTrip({ start: t.start, end: t.end });
+    for (const x of PLAN.days) { const cur = d.dy[x.date]; if (cur && cur.local && !o.mine) continue; await dbSet("days", x.date, planDay(x)); }
+    for (const [i, x] of PLAN.items.entries()) { if (d.skip.has(x.id)) continue; const cur = d.it[x.id]; if (cur && cur.local && !o.mine) continue; if (cur && !cur.local && sameItem(cur, x) && cur.plan === PLAN.version) continue; await dbSet("itin", x.id, { ...planItem(x, i), done: !!(cur && cur.done) }); }
+    for (const [i, x] of PLAN.check.entries()) { if (d.skip.has(x.id)) continue; const cur = d.ck[x.id]; if (cur && cur.local && !o.mine) continue; await dbSet("check", x.id, { ...planCheck(x, i), done: !!(cur && cur.done) }); }
+    for (const x of [...d.delItems]) await dbDel("itin", x.id);
+    for (const x of [...d.delCheck]) await dbDel("check", x.id);
+    if (o.old) { for (const x of d.oldItems) await dbDel("itin", x.id); for (const x of d.oldCheck) await dbDel("check", x.id); }
+    for (const x of d.polls) await dbSet("votes", x.id, planPoll(x));
+    await saveTrip({ planVersion: PLAN.version, planAt: Date.now(), planBy: S.meId || "" });
+    toast("Viaggio aggiornato al piano " + PLAN.version);
+  } finally { planBusy = false; }
+}
+const euro = n => Number(n).toLocaleString("it-IT") + " €";
+function planInfoSheet() {
+  const b = PLAN.budget;
+  openSheet({
+    title: "Alloggi e budget",
+    sections: [
+      { header: "Dove si dorme", raw: `<div class="group">${PLAN.stays.map(x => `<div class="cell"><div class="body"><div class="t1 b">${h(x.city)} · ${h(fmt(x.from, { day: "numeric", month: "short" }))} → ${h(fmt(x.to, { day: "numeric", month: "short" }))} · ${x.nights} ${x.nights === 1 ? "notte" : "notti"}</div><div class="t2">🏨 ${h(x.hotel)}</div><div class="t2">🏠 ${h(x.airbnb)}</div></div></div>`).join("")}</div>`, footer: h(PLAN.staysNote) },
+      { header: "Budget a testa, a terra", raw: `<div class="group"><div class="cell bud hd"><div class="body"></div>${b.columns.map(c => `<span>${h(c)}</span>`).join("")}</div>${b.rows.map(([l, ...v]) => `<div class="cell bud"><div class="body"><div class="t1">${h(l)}</div></div>${v.map(x => `<span class="num">${euro(x)}</span>`).join("")}</div>`).join("")}<div class="cell bud"><div class="body"><div class="t1 b">Totale</div></div>${b.totals.map(x => `<span class="num b">${euro(x)}</span>`).join("")}</div></div>`, footer: h(b.flight) + "<br>" + h(b.excluded) },
+      { raw: "", footer: `Dal piano ${PLAN.version} del ${h(fmt(PLAN.updated, { day: "numeric", month: "long", year: "numeric" }))}. ${h(PLAN.source)}.` }
+    ]
+  });
+}
+function planCard(compact) {
+  const open = S.votes.filter(v => Array.isArray(v.options) && !v.decided).length;
+  if (compact) return planNew() ? `<div class="card"><div class="ch"><span class="k">📋 Piano aggiornato</span></div><div class="sub">C'è la versione ${PLAN.version} del piano del viaggio.</div><div class="pills"><button class="pill fill" data-act="planapply">Vedi cosa cambia</button></div></div>` : "";
+  return `<div class="card"><div class="ch"><span class="k">📋 Piano ${planVer() || "—"}</span><span class="r">${planNew() ? "nuovo: versione " + PLAN.version : "aggiornato al " + h(fmt(PLAN.updated, { day: "numeric", month: "short" }))}</span></div>
+  ${planNew() ? `<div class="alert info">Il piano è cambiato dalla chat con Claude. Guarda cosa cambia prima di aggiornare il viaggio di tutti.</div>` : ""}
+  <div class="pills">${planNew() ? `<button class="pill fill" data-act="planapply">Vedi e aggiorna</button>` : ""}<button class="pill" data-act="planinfo">Alloggi e budget</button><a class="pill" href="#group" data-grp="votes">Scelte da votare${open ? " (" + open + ")" : ""}</a></div></div>`;
+}
+
+/* ---------- da mandare a Claude: proposte, voti e cambi fatti nell'app ---------- */
+function claudeExport() {
+  const real = S.people.filter(p => !p.guest), L = [];
+  const when = new Date().toLocaleString("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  L.push(`Giappone 2027: proposte e voti del gruppo`, `Esportato il ${when}. Piano nell'app: versione ${planVer() || "nessuna"}. Persone: ${real.map(p => p.name).join(", ") || "—"}.`, "");
+  const comm = v => Object.values(v.comments || {}).sort((a, b) => a.ts - b.ts).map(c => `   Commento di ${nameOf(c.by)}: ${c.t}`);
+  const by = v => v.by === "piano" ? "dal piano" : "di " + nameOf(v.by);
+  const polls = S.votes.filter(v => Array.isArray(v.options)), props = S.votes.filter(v => !Array.isArray(v.options));
+  if (polls.length) { L.push("SCELTE");
+    polls.forEach((v, i) => { const pk = v.picks || {};
+      L.push(`${i + 1}. ${v.title} (${v.decided ? "decisa: " + v.decided : "aperta"}, ${by(v)})`);
+      v.options.forEach(o => { const w = Object.entries(pk).filter(([, x]) => x === o).map(([k]) => nameOf(k)); L.push(`   - ${o}: ${w.length}${w.length ? " (" + w.join(", ") + ")" : ""}`); });
+      const miss = real.filter(p => !pk[p.id]).map(p => p.name); if (miss.length) L.push(`   Non hanno votato: ${miss.join(", ")}`);
+      L.push(...comm(v)); }); L.push(""); }
+  if (props.length) { L.push("PROPOSTE");
+    props.sort((a, b) => (b.yes || []).length - (a.yes || []).length).forEach((v, i) => { const y = v.yes || [], k = (VK.find(x => x[0] === v.kind) || VK[VK.length - 1])[1].replace(/^\S+\s/, "");
+      L.push(`${i + 1}. ${v.title} (${k}${v.date ? ", " + fmt(v.date) : ""}, ${by(v)}): ${y.length} sì${y.length ? " (" + y.map(nameOf).join(", ") + ")" : ""}${v.planned ? ", già nel piano il " + fmt(v.planned) : ""}`);
+      if (v.place) L.push(`   Luogo: ${v.place}`); if (v.note) L.push(`   Perché: ${v.note}`); if (v.link) L.push(`   Link: ${v.link}`); L.push(...comm(v)); }); L.push(""); }
+  const d = planDiff(), added = S.itin.filter(x => !isPlanId(x.id) && !isOldSeed("itin", x.id)), changed = S.itin.filter(x => isPlanId(x.id) && x.local), days = S.days.filter(x => x.local);
+  const gone = (S.trip.planSkip || []).filter(id => PLAN.items.some(x => x.id === id) || PLAN.check.some(x => x.id === id));
+  if (added.length || changed.length || days.length || gone.length) { L.push("CAMBI FATTI NELL'APP");
+    days.forEach(x => L.push(`- Giorno ${fmt(x.id)} modificato: ${x.city || ""}, "${x.title || ""}"${x.sleep ? ", si dorme a " + x.sleep : ""}${x.note ? ". Note: " + x.note : ""}`));
+    added.sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || ""))).forEach(x => L.push(`- Attività aggiunta: ${fmt(x.date)} ${x.time || ""} ${x.title}${x.place ? " @ " + x.place : ""}`));
+    changed.forEach(x => L.push(`- Attività del piano modificata (${x.id}): ${fmt(x.date)} ${x.time || ""} ${x.title}`));
+    gone.forEach(id => { const x = PLAN.items.find(y => y.id === id) || PLAN.check.find(y => y.id === id); L.push(`- Tolta dall'app (${id}): ${x.title || x.text}`); });
+    L.push(""); }
+  if (planNew()) L.push(`Nota: nell'app c'è già il piano ${PLAN.version} ma il gruppo non l'ha ancora applicato.`);
+  L.push("Claude, leggi queste proposte e dimmi cosa cambieresti nel piano. Non cambiare niente finché non ti dico di sì.");
+  return L.join("\n");
+}
+function exportSheet() {
+  const txt = claudeExport();
+  openSheet({ title: "Manda a Claude", sections: [
+    { raw: `<div class="group"><textarea id="exptxt" readonly style="width:100%;border:0;background:transparent;padding:12px 16px;min-height:260px;font-size:14px;line-height:1.35">${h(txt)}</textarea></div>
+      <div class="btns"><button type="button" class="btn gray" id="expcopy">Copia</button>${navigator.share ? `<button type="button" class="btn" id="expshare">Condividi</button>` : ""}</div>`,
+      footer: "Incolla il testo nella chat del viaggio con Claude. Claude ti propone i cambi e aggiorna il piano solo dopo il tuo sì; poi qui comparirà \"Piano aggiornato\"." }],
+    after: m => {
+      m.querySelector("#expcopy").onclick = async () => { try { await navigator.clipboard.writeText(txt); toast("Copiato: incollalo nella chat con Claude"); } catch (e) { const t = $("exptxt"); t.select(); toast("Seleziona e copia il testo"); } };
+      const sh = m.querySelector("#expshare"); if (sh) sh.onclick = async () => { try { await navigator.share({ title: "Proposte Giappone 2027", text: txt }); } catch (e) {} };
+    } });
+}
+
 
 /* ============================================================
    AVVIO
@@ -338,7 +484,9 @@ Foto di menù: piatti con nome giapponese, traduzione, cosa sono e prezzo; segna
 Chi scrive: ${p.name || "un membro del gruppo"}${p.diet ? ". Esigenze alimentari: " + p.diet : ""}.
 Oggi in Giappone: ${jpToday()}. Viaggio: ${S.trip.start} → ${S.trip.end}. Gruppo: ${S.people.map(x => x.name).join(", ")}.
 ITINERARIO:
-${tripContext()}`;
+${tripContext()}
+PIANO ${PLAN.version}: budget a terra a testa circa ${PLAN.budget.totals.map((t, i) => PLAN.budget.columns[i] + " " + t + " €").join(", ")}. ${PLAN.budget.flight}
+SCELTE DEL GRUPPO: ${S.votes.filter(v => Array.isArray(v.options)).map(v => `${v.title} → ${v.decided ? "deciso: " + v.decided : "ancora aperta"}`).join("; ") || "nessuna"}.`;
 }
 
 /* ============================================================
@@ -355,7 +503,7 @@ function fld(f, v) {
 }
 function openSheet({ title, sections, values = {}, onSave, onDelete, save = "Salva", delLabel = "Elimina", after }) {
   $("modal").innerHTML = `<div class="ov" data-x="1"><form class="sheet" id="frm"><div class="grab"></div><div class="hd"><button type="button" class="navbtn" data-x="1">Annulla</button><span class="t">${h(title)}</span>${onSave ? `<button class="navbtn r">${h(save)}</button>` : `<button type="button" class="navbtn r" data-x="1">Fine</button>`}</div>
-  ${sections.map(s => `${s.header ? `<div class="sh">${h(s.header)}</div>` : '<div style="height:18px"></div>'}${s.raw ? s.raw : `<div class="group">${s.fields.map(f => fld(f, values)).join("")}</div>`}${s.footer ? `<div class="sf">${s.footer}</div>` : ""}`).join("")}
+  ${sections.map(s => `${s.header ? `<div class="sh">${h(s.header)}</div>` : '<div style="height:18px"></div>'}${s.raw != null ? s.raw : `<div class="group">${s.fields.map(f => fld(f, values)).join("")}</div>`}${s.footer ? `<div class="sf">${s.footer}</div>` : ""}`).join("")}
   ${onDelete ? `<button type="button" class="delb" id="del">${h(delLabel)}</button>` : ""}</form></div>`;
   const frm = $("frm");
   $("modal").querySelector(".ov").addEventListener("click", e => { if (e.target.closest("[data-x]") && (e.target.dataset.x || e.target.closest("button[data-x]"))) closeModal(); });
@@ -409,15 +557,15 @@ function connectSheet() {
 function editDay(d) {
   openSheet({ title: fmt(d, { weekday: "long", day: "numeric", month: "long" }), values: dayInfo(d),
     sections: [{ fields: [{ k: "city", label: "Città", ph: "Tokyo, Kyoto…" }, { k: "title", label: "Titolo", ph: "es. Asakusa e Ueno" }, { k: "sleep", label: "Si dorme a" }, { k: "move", label: "Spostamento" }, { k: "note", label: "Da sapere", type: "textarea" }], footer: "La città decide colore, cartello e meteo della tappa." }],
-    onSave: o => dbSet("days", d, o) });
+    onSave: o => dbSet("days", d, { ...o, local: true }) });
 }
 function editItem(it = {}, date) {
   openSheet({ title: it.id ? "Attività" : "Nuova attività", values: { date: date || it.date || S.day, ...it },
     sections: [{ fields: [{ k: "title", label: "Cosa", req: 1, ph: "es. Tempio Senso-ji" }, { k: "date", label: "Giorno", type: "date", req: 1 }, { k: "time", label: "Ora", type: "time" }, { k: "place", label: "Luogo", ph: "per mappa e percorso" }, { k: "note", label: "Note", type: "textarea" }] }],
-    onDelete: it.id ? () => dbDel("itin", it.id) : null,
+    onDelete: it.id ? () => { dbDel("itin", it.id); skipPlan([it.id]); } : null,
     onSave: async o => {
       if (o.place && (o.place !== it.place || it.lat == null)) { const g = await geocode(o.place + ", Japan"); o.lat = g ? g.lat : null; o.lon = g ? g.lon : null; }
-      it.id ? dbUpd("itin", it.id, o) : dbAdd("itin", { ...o, done: false });
+      it.id ? dbUpd("itin", it.id, { ...o, local: true }) : dbAdd("itin", { ...o, done: false });
     } });
 }
 const BT = [["volo", "✈️ Volo"], ["alloggio", "🏨 Alloggio"], ["treno", "🚄 Treno"], ["biglietto", "🎟️ Biglietto"], ["ristorante", "🍣 Ristorante"], ["altro", "📄 Altro"]];
@@ -438,12 +586,26 @@ function editExp(e = {}) {
     onDelete: e.id ? () => dbDel("exp", e.id) : null,
     onSave: o => { if (!o.split.length) return toast("Scegli almeno una persona"); const d = { ...o, rate: e.rate || rate() }; e.id ? dbUpd("exp", e.id, d) : dbAdd("exp", d); } });
 }
-const VK = [["attività", "🎯 Attività"], ["cibo", "🍣 Dove mangiare"], ["posto", "📍 Posto da vedere"], ["altro", "💬 Altro"]];
+const VK = [["attività", "🎯 Attività"], ["cibo", "🍣 Dove mangiare"], ["posto", "📍 Posto da vedere"], ["scelta", "🗳️ Scelta"], ["altro", "💬 Altro"]];
 function editVote(v = {}) {
-  openSheet({ title: v.id ? "Proposta" : "Nuova proposta", values: { kind: "attività", ...v },
-    sections: [{ fields: [{ k: "title", label: "Proposta", req: 1, ph: "es. Cena di kaiseki a Gion" }, { k: "kind", label: "Tipo", type: "select", options: VK }, { k: "date", label: "Giorno (facoltativo)", type: "date" }, { k: "place", label: "Luogo" }, { k: "link", label: "Link" }, { k: "note", label: "Perché", type: "textarea" }] }],
-    onDelete: v.id ? () => dbDel("votes", v.id) : null,
-    onSave: o => v.id ? dbUpd("votes", v.id, o) : dbAdd("votes", { ...o, yes: [S.meId] }) });
+  const voted = v.picks && Object.keys(v.picks).length;
+  openSheet({ title: v.id ? "Proposta" : "Nuova proposta", values: { kind: "attività", ...v, opts: (v.options || []).join("\n") },
+    sections: [{ fields: [{ k: "title", label: "Proposta", req: 1, ph: "es. Cena di kaiseki a Gion" }, { k: "kind", label: "Tipo", type: "select", options: VK }, { k: "date", label: "Giorno (facoltativo)", type: "date" }, { k: "place", label: "Luogo" }, { k: "link", label: "Link" }, { k: "note", label: "Perché", type: "textarea" }] },
+      { header: "Scelta tra più opzioni", fields: [{ k: "opts", label: "Opzioni, una per riga (facoltative)", type: "textarea", ph: "es. Sushi a Tsukiji\nRamen a Shinjuku" }], footer: voted ? "Chi ha già votato un'opzione che cambi nome dovrà votare di nuovo." : "Con almeno due opzioni ognuno ne sceglie una; senza, si vota con il pollice." }],
+    onDelete: v.id ? () => { dbDel("votes", v.id); skipPlan([v.id]); } : null,
+    onSave: o => { const options = [...new Set(String(o.opts || "").split("\n").map(x => x.trim()).filter(Boolean))].slice(0, 8); delete o.opts; const d = { ...o, options: options.length > 1 ? options : null };
+      if (d.options && d.kind === "attività" && !v.id) d.kind = "scelta";
+      v.id ? dbUpd("votes", v.id, d) : dbAdd("votes", { ...d, yes: d.options ? [] : [S.meId], picks: {} }); } });
+}
+function commentVote(v) {
+  openSheet({ title: "Commento", save: "Invia", sections: [{ header: v.title, fields: [{ k: "t", label: "Cosa ne pensi?", type: "textarea", req: 1 }] }],
+    onSave: o => dbUpd("votes", v.id, { ["comments." + rid(10)]: { by: S.meId, t: o.t.slice(0, 600), ts: Date.now() } }) });
+}
+function decideVote(v) {
+  const pk = v.picks || {}, best = [...v.options].sort((a, b) => Object.values(pk).filter(x => x === b).length - Object.values(pk).filter(x => x === a).length)[0];
+  openSheet({ title: "Scelta decisa", save: "Conferma", values: { d: best },
+    sections: [{ header: v.title, fields: [{ k: "d", label: "Si fa", type: "select", options: v.options }], footer: "Il voto si chiude per tutti. Si può riaprire in ogni momento." }],
+    onSave: o => dbUpd("votes", v.id, { decided: o.d, decidedBy: S.meId, decidedAt: Date.now() }) });
 }
 function voteToPlan(v) {
   openSheet({ title: "Metti nel piano", save: "Aggiungi", values: { date: v.date || S.day, title: v.title, place: v.place || "" },
@@ -454,8 +616,8 @@ function editCheck(c = {}) {
   openSheet({ title: c.id ? "Cosa da fare" : "Nuova cosa da fare", values: { cat: "Da prenotare", ...c, due: c.due ? c.due.slice(0, 10) : "", dueTime: c.due ? c.due.slice(11, 16) : "" },
     sections: [{ fields: [{ k: "text", label: "Cosa", req: 1 }, { k: "cat", label: "Gruppo", type: "select", options: ["Da prenotare", "Prima di partire", "Altro"] }, { k: "when", label: "Nota", ph: "es. Appena fissate le date" }] },
       { header: "Promemoria", fields: [{ k: "due", label: "Data", type: "date" }, { k: "dueTime", label: "Ora", type: "time" }], footer: "Con una data compare tra i promemoria e si può aggiungere al calendario del telefono." }],
-    onDelete: c.id ? () => dbDel("check", c.id) : null,
-    onSave: o => { const d = { text: o.text, cat: o.cat, when: o.when, due: o.due ? o.due + "T" + (o.dueTime || "20:00") : "" }; c.id ? dbUpd("check", c.id, d) : dbAdd("check", { ...d, done: false, order: Date.now() }); } });
+    onDelete: c.id ? () => { dbDel("check", c.id); skipPlan([c.id]); } : null,
+    onSave: o => { const d = { text: o.text, cat: o.cat, when: o.when, due: o.due ? o.due + "T" + (o.dueTime || "20:00") : "" }; c.id ? dbUpd("check", c.id, { ...d, local: true }) : dbAdd("check", { ...d, done: false, order: Date.now() }); } });
 }
 
 /* ============================================================
@@ -500,7 +662,7 @@ function vLogin() {
   <button class="fn" style="color:var(--tint);margin-top:8px" data-act="unlink">Usa senza account su questo telefono</button></div>`;
 }
 function vWelcome() {
-  return `<div class="login"><img class="logo" src="icons/icon-192.png" alt=""><h1>Benvenuto!</h1><p class="l2" style="margin:0 0 24px;line-height:1.45">È già pronto un itinerario di 14 giorni: Tokyo, Hakone, Kyoto, Nara, Hiroshima e Osaka. Puoi cambiarlo come vuoi.</p>
+  return `<div class="login"><img class="logo" src="icons/icon-192.png" alt=""><h1>Benvenuto!</h1><p class="l2" style="margin:0 0 24px;line-height:1.45">È già pronto il piano del viaggio dal 16 al 29 agosto: Tokyo, Hakone, Kyoto, Hiroshima, Osaka e Okinawa, con alloggi, budget e le scelte da votare. Potete cambiarlo come volete.</p>
   <form id="welcome"><div class="group" style="margin:0 0 14px"><label class="fld"><span>Il tuo nome</span><input id="wname" placeholder="es. Marco" autocomplete="given-name"></label></div><button class="btn full">Inizia</button></form>
   <p class="fn l2" style="margin-top:18px">Hai ricevuto un link di invito? Aprilo dal telefono e sarai collegato al gruppo.</p></div>`;
 }
@@ -513,6 +675,7 @@ function vToday() {
   return `${nav("Oggi")}
   <div class="lt"><div style="flex:1"><div class="date">${h(d)}</div><h1>Oggi</h1></div><a href="#me" class="avatar" style="background:${h(p.color || COLORS[0])}" aria-label="La mia pagina">${h(p.emoji || "🙂")}</a></div>
   ${ws[0] || ""}
+  ${planCard(true)}
   <div class="tools">
     <a class="tool" href="#phrases">${sq("var(--kyoto)", I.speak)}<span style="color:var(--label)">Frasi</span></a>
     <button class="tool" data-act="taxi">${sq("var(--orange)", I.taxi)}<span>Taxi</span></button>
@@ -619,14 +782,16 @@ function profileSheet() {
 /* ---------- VIAGGIO ---------- */
 function vTrip() {
   const days = tripDays(), td = jpToday(); let prev = null, out = "";
-  const nights = {}; days.slice(0, -1).forEach(d => { const c = city(dayInfo(d).city).r; nights[c] = (nights[c] || 0) + 1; });
+  // notti per tappa (Osaka prima e dopo Okinawa sono due tappe); niente notte per l'ultimo giorno e per la notte in aereo
+  const nights = {}; let run = null, at = 0; days.forEach((d, i) => { const inf = dayInfo(d), c = city(inf.city).r; if (c !== run) { run = c; at = i; nights[at] = 0; } if (i < days.length - 1 && !/aereo/i.test(inf.sleep || "")) nights[at]++; });
   days.forEach((d, i) => {
     const inf = dayInfo(d), c = city(inf.city), w = wxFor(d), its = dayItems(d);
-    if (prev !== c.r) { out += (prev ? "</div>" : "") + `${prev && inf.move ? `<div class="transfer"><b>乗換</b>${h(inf.move)}</div>` : ""}<div class="sh"><span class="dotc" style="--c:var(${c.c});margin-right:6px"></span>${h(c.r)} ${h(c.k)}<span class="r l2">${nights[c.r] ? nights[c.r] + (nights[c.r] > 1 ? " notti" : " notte") : ""}</span></div><div class="group dl">`; prev = c.r; }
+    if (prev !== c.r) { out += (prev ? "</div>" : "") + `${prev && inf.move ? `<div class="transfer"><b>乗換</b>${h(inf.move)}</div>` : ""}<div class="sh"><span class="dotc" style="--c:var(${c.c});margin-right:6px"></span>${h(c.r)} ${h(c.k)}<span class="r l2">${nights[i] ? nights[i] + (nights[i] > 1 ? " notti" : " notte") : ""}</span></div><div class="group dl">`; prev = c.r; }
     out += `<a class="cell ${d === td ? "today" : ""}" href="#day" data-open="${d}" style="--c:var(${c.c})"><span class="badge sm"><b>${c.code}</b><span>${String(i + 1).padStart(2, "0")}</span></span><div class="body"><div class="t1 b">${h(inf.title || "Giornata libera")}</div><div class="t2">${h(fmt(d))} · ${its.length} attività${w ? ` · ${wmo(w.code)[0]} ${Math.round(w.max)}°` : ""}</div></div>${I.chev}</a>`;
   });
   return `${nav(S.trip.name, { right: `<button class="navbtn" data-act="settings" aria-label="Impostazioni">${I.gear}</button>` })}
   <div class="lt"><div style="flex:1"><div class="date">${h(fmt(S.trip.start, { day: "numeric", month: "long" }))} – ${h(fmt(S.trip.end, { day: "numeric", month: "long" }))}</div><h1>Viaggio</h1></div></div>
+  ${planCard()}
   ${out ? out + "</div>" : '<div class="empty">Imposta le date nelle impostazioni.</div>'}<div style="height:24px"></div>`;
 }
 function vDay() {
@@ -673,7 +838,7 @@ Rispondi SOLO con un array JSON di 4-7 oggetti {"time":"HH:MM","title":"...","pl
   } catch (e) { r.err = (e && e.friendly) || "Non sono riuscito a fare una proposta. Riprova."; }
   r.busy = false; render();
 }
-async function applyReplan() { const { date, items } = S.replan; S.replan = null; render(); for (const x of dayItems(date)) await dbDel("itin", x.id); for (const x of items) await dbAdd("itin", { ...x, date, done: false }); toast("Programma aggiornato per tutti"); }
+async function applyReplan() { const { date, items } = S.replan; S.replan = null; render(); const old = dayItems(date); await skipPlan(old.map(x => x.id)); for (const x of old) await dbDel("itin", x.id); for (const x of items) await dbAdd("itin", { ...x, date, done: false }); toast("Programma aggiornato per tutti"); }
 
 /* ---------- MAPPA ---------- */
 let MAP = null, LAYER = null;
@@ -764,12 +929,27 @@ function gExp() {
   <div class="sh">Movimenti</div>
   ${list.length ? `<div class="group">${list.map(e => `<button class="cell" data-act="editexp" data-id="${e.id}"><span style="font-size:22px">${h((e.cat || "📦").split(" ")[0])}</span><div class="body"><div class="t1">${h(e.desc)}</div><div class="t2">${h(fmt(e.date))} · ${h(nameOf(e.paidBy))}</div></div><span class="acc num" style="color:var(--label)">${e.cur === "EUR" ? eur(e.amount) : yen(e.amount)}</span></button>`).join("")}</div>` : `<div class="empty">Segnate qui cene, taxi e biglietti pagati da uno per tutti.</div>`}`;
 }
+function pollBox(v) {
+  const pk = v.picks || {}, tot = Object.keys(pk).length, mine = pk[S.meId], real = S.people.filter(p => !p.guest);
+  const miss = real.filter(p => !pk[p.id]).map(p => p.name);
+  return `<div class="opts">${v.options.map((o, i) => { const who = Object.entries(pk).filter(([, x]) => x === o).map(([k]) => nameOf(k)), pct = tot ? Math.round(who.length / tot * 100) : 0;
+    return `<button class="opt ${mine === o ? "on" : ""} ${v.decided === o ? "win" : ""}" data-act="pick" data-id="${v.id}" data-i="${i}" ${v.decided ? "disabled" : ""}><i style="width:${pct}%"></i><span class="ot">${v.decided === o ? "✓ " : ""}${h(o)}${who.length ? `<small>${h(who.join(", "))}</small>` : ""}</span><span class="oc num">${who.length}</span></button>`; }).join("")}</div>
+  <div class="fn l2" style="margin-top:6px">${v.decided ? "Deciso" : tot ? `${tot} su ${real.length} hanno scelto` : "Nessuno ha ancora scelto"}${!v.decided && tot && miss.length ? " · mancano " + h(miss.join(", ")) : ""}</div>`;
+}
+function commentsBox(v) {
+  const c = Object.values(v.comments || {}).sort((a, b) => a.ts - b.ts); if (!c.length) return "";
+  return `<div class="cmts">${c.map(x => `<div><b>${h(nameOf(x.by))}</b> ${h(x.t)}</div>`).join("")}</div>`;
+}
 function gVotes() {
-  const list = [...S.votes].sort((a, b) => (b.yes || []).length - (a.yes || []).length || (b.ts || 0) - (a.ts || 0));
-  if (!list.length) return `<div class="empty">Proponete attività, ristoranti o posti da vedere e votateli insieme. Le più votate finiscono nel piano con un tocco.<br><br><button class="btn sm" data-act="addvote">Nuova proposta</button></div>`;
-  return `<div class="sf" style="margin:10px 32px 8px">Tocca il pollice per votare. Tieni premuto su una proposta per modificarla.</div>` + list.map(v => { const y = v.yes || [], mine = y.includes(S.meId), k = (VK.find(x => x[0] === v.kind) || VK[3])[1];
-    return `<div class="card"><div class="row" style="align-items:flex-start"><button class="vote ${mine ? "on" : ""}" data-act="vote" data-id="${v.id}" aria-label="Vota"><span>👍</span>${y.length}</button><div style="flex:1;min-width:0" data-act="editvote" data-id="${v.id}"><div class="b" style="font-size:17px">${h(v.title)}</div><div class="sub l2">${h(k)}${v.date ? " · " + h(fmt(v.date)) : ""} · di ${h(nameOf(v.by))}</div>${v.note ? `<div class="sub" style="margin-top:6px">${h(v.note)}</div>` : ""}${y.length ? `<div class="fn l2" style="margin-top:6px">Sì: ${h(y.map(nameOf).join(", "))}</div>` : ""}</div></div>
-    <div class="pills">${v.planned ? `<span class="pill gray">✓ Nel piano il ${h(fmt(v.planned))}</span>` : `<button class="pill fill" data-act="vplan" data-id="${v.id}">Metti nel piano</button>`}${v.link ? `<a class="pill" href="${h(safeUrl(v.link))}" target="_blank" rel="noopener">Link</a>` : ""}<button class="pill gray" data-act="editvote" data-id="${v.id}">Modifica</button></div></div>`; }).join("");
+  const isPoll = v => Array.isArray(v.options) && v.options.length > 1;
+  const rank = v => (v.decided ? 2 : isPoll(v) ? 0 : 1);
+  const list = [...S.votes].sort((a, b) => rank(a) - rank(b) || (b.yes || []).length - (a.yes || []).length || (a.ts || 0) - (b.ts || 0));
+  const head = `<div class="btns" style="margin-top:12px"><button class="btn tinted" data-act="export">Manda a Claude</button></div><div class="sf" style="margin-top:4px">Raccoglie proposte, voti e cambi fatti nell'app in un messaggio per la chat con Claude, che aggiorna il piano solo dopo il sì di chi organizza.</div>`;
+  if (!list.length) return `<div class="empty">Proponete attività, ristoranti o posti da vedere e votateli insieme. Con più opzioni diventa una scelta: ognuno ne vota una.<br><br><button class="btn sm" data-act="addvote">Nuova proposta</button></div>`;
+  return head + list.map(v => { const y = v.yes || [], mine = y.includes(S.meId), k = (VK.find(x => x[0] === v.kind) || VK[VK.length - 1])[1], poll = isPoll(v);
+    return `<div class="card ${v.decided ? "dim" : ""}"><div class="row" style="align-items:flex-start">${poll ? "" : `<button class="vote ${mine ? "on" : ""}" data-act="vote" data-id="${v.id}" aria-label="Vota"><span>👍</span>${y.length}</button>`}<div style="flex:1;min-width:0"><div class="b" style="font-size:17px">${h(v.title)}</div><div class="sub l2">${h(k)}${v.date ? " · " + h(fmt(v.date)) : ""} · ${v.by === "piano" ? "dal piano" : "di " + h(nameOf(v.by))}</div>${v.note ? `<div class="sub" style="margin-top:6px">${h(v.note)}</div>` : ""}${!poll && y.length ? `<div class="fn l2" style="margin-top:6px">Sì: ${h(y.map(nameOf).join(", "))}</div>` : ""}</div></div>
+    ${poll ? pollBox(v) : ""}${commentsBox(v)}
+    <div class="pills">${poll ? (v.decided ? `<span class="pill gray">✓ ${h(v.decided)}</span><button class="pill gray" data-act="reopen" data-id="${v.id}">Riapri</button>` : `<button class="pill fill" data-act="decide" data-id="${v.id}">Segna come decisa</button>`) : (v.planned ? `<span class="pill gray">✓ Nel piano il ${h(fmt(v.planned))}</span>` : `<button class="pill fill" data-act="vplan" data-id="${v.id}">Metti nel piano</button>`)}<button class="pill" data-act="comment" data-id="${v.id}">Commenta</button>${v.link ? `<a class="pill" href="${h(safeUrl(v.link))}" target="_blank" rel="noopener">Link</a>` : ""}<button class="pill gray" data-act="editvote" data-id="${v.id}">Modifica</button></div></div>`; }).join("");
 }
 function gCheck() {
   const cats = [...new Set(S.check.map(c => c.cat || "Altro"))].sort((a, b) => (a === "Da prenotare" ? -1 : b === "Da prenotare" ? 1 : a.localeCompare(b)));
@@ -868,6 +1048,13 @@ document.addEventListener("click", async e => {
     case "editvote": editVote(find("votes")); break;
     case "vote": { const v = find("votes"); if (!v) break; const y = new Set(v.yes || []); y.has(S.meId) ? y.delete(S.meId) : y.add(S.meId); dbUpd("votes", id, { yes: [...y] }); break; }
     case "vplan": { const v = find("votes"); if (v) voteToPlan(v); break; }
+    case "pick": { const v = find("votes"); if (!v || v.decided) break; const o = v.options[+el.dataset.i], cur = (v.picks || {})[S.meId]; dbUpd("votes", id, { ["picks." + S.meId]: cur === o ? DEL : o }); break; }
+    case "decide": { const v = find("votes"); if (v) decideVote(v); break; }
+    case "reopen": dbUpd("votes", id, { decided: DEL, decidedBy: DEL, decidedAt: DEL }); break;
+    case "comment": { const v = find("votes"); if (v) commentVote(v); break; }
+    case "export": exportSheet(); break;
+    case "planapply": planSheet(); break;
+    case "planinfo": planInfoSheet(); break;
     case "addcheck": editCheck(); break;
     case "editcheck": editCheck(find("check")); break;
     case "togglecheck": { const x = find("check"); if (x) dbUpd("check", id, { done: !x.done }); break; }
