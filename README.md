@@ -1,6 +1,6 @@
 # 旅 Giappone 2027
 
-L'app del nostro viaggio di gruppo in Giappone (16–29 agosto 2027, date provvisorie).
+L'app del nostro viaggio di gruppo in Giappone (16–29 agosto 2027).
 Stile iOS, chiara o scura in base al telefono, si installa come un'app vera e funziona anche senza rete.
 
 **Apri l'app:** https://jeeren77.github.io/giappone-2027/
@@ -8,10 +8,10 @@ Stile iOS, chiara o scura in base al telefono, si installa come un'app vera e fu
 ## Cosa fa
 
 - **Oggi** – conto alla rovescia (durante il viaggio diventa "giorno 3 di 14"), prossima attività con indicazioni, meteo e cambio in diretta, promemoria delle scadenze, le mie spese. Frasi, taxi, cambio e SOS a un tocco. Ognuno sceglie cosa vedere e in che ordine.
-- **Viaggio** – i 14 giorni divisi per città, con un cartello di stazione per ogni giorno, meteo della tappa e "Cambia questo giorno con l'AI".
+- **Viaggio** – il piano del viaggio (Tokyo, Hakone, Kyoto, Hiroshima, Osaka, Okinawa) con alloggi e budget; i 14 giorni divisi per città, con un cartello di stazione per ogni giorno, meteo della tappa e "Cambia questo giorno con l'AI".
 - **Mappa** – tutte le attività sulla mappa, giorno per giorno, con il percorso.
 - **Chiedi** – assistente Gemini: traduce foto di menù e cartelli (tenendo conto di cosa non mangi), conosce l'itinerario, cerca sul web orari e aperture.
-- **Gruppo** – prenotazioni (codici, "mostra al taxi", calendario), spese divise con "chi deve dare a chi", proposte da votare, cose da fare con promemoria.
+- **Gruppo** – prenotazioni (codici, "mostra al taxi", calendario), spese divise con "chi deve dare a chi", proposte e scelte a opzioni da votare, con commenti e "Manda a Claude", cose da fare con scadenze.
 - **La mia pagina** (tocca la tua icona in Oggi) – profilo, cosa non mangio, la mia valigia, le mie note, budget.
 
 Dati in diretta gratuiti e senza chiave: meteo da [Open-Meteo](https://open-meteo.com), cambio BCE da [Frankfurter](https://frankfurter.dev), mappe © OpenStreetMap e CARTO.
@@ -20,6 +20,22 @@ Dati in diretta gratuiti e senza chiave: meteo da [Open-Meteo](https://open-mete
 
 - **iPhone:** apri il link con Safari → Condividi → *Aggiungi alla schermata Home*.
 - **Android:** apri il link con Chrome → menu ⋮ → *Installa app*.
+
+## Il piano e come si aggiorna
+
+Il piano ufficiale del viaggio sta in `plan.js`: giorni, attività, alloggi, budget, scadenze e le scelte ancora aperte. Lo prepariamo nella chat con Claude.
+
+1. Quando il piano cambia, Claude propone la modifica a `plan.js` come pull request. Si pubblica solo dopo il sì di chi organizza.
+2. Chi apre l'app vede "Piano aggiornato" con l'elenco di cosa cambia, e tocca **Aggiorna**.
+3. L'aggiornamento non cancella niente del gruppo: prenotazioni, spese, voti, profili e cose già fatte restano. Le attività e i giorni che avete modificato a mano restano come li avete lasciati, a meno di spuntare "Sovrascrivi". Quello che avete tolto non torna.
+
+Le cose del piano hanno codici che iniziano con `p-` e non vanno cambiati: servono all'app per riconoscerle. `plan.js` è pubblico, quindi niente chiavi, numeri di prenotazione o dati personali.
+
+## Proposte e voti
+
+In **Gruppo → Proposte** ognuno può proporre un'idea (👍) o una scelta con più opzioni, votare, commentare e segnare una scelta come decisa. Le scelte aperte del piano (Okinawa sì o no, dove dormire, teamLab o Ghibli…) ci sono già.
+
+**Manda a Claude** prepara un testo con scelte, voti, commenti e modifiche fatte nell'app. Si incolla nella chat del viaggio: Claude propone cosa cambiare nel piano e non cambia niente senza il sì di chi organizza. Il database resta privato, Claude legge solo quello che gli mandate.
 
 ## Collegare il gruppo con Firebase (lo fa una persona, una volta sola)
 
@@ -76,7 +92,7 @@ Le scadenze (biglietti Ghibli, lotteria Nintendo Museum, hotel…) hanno una dat
 |---|---|
 | `index.html` | pagina e grafica |
 | `app.js` | logica dell'app |
-| `seed.js` | itinerario iniziale proposto |
+| `plan.js` | il piano del viaggio (giorni, attività, alloggi, budget, scadenze, scelte) |
 | `sw.js` | funzionamento offline |
 | `manifest.webmanifest`, `icons/` | installazione come app |
 | `firestore.rules` | regole di sicurezza del database |
